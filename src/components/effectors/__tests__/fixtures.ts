@@ -1,4 +1,4 @@
-import type { RuleSource } from '@/types/effectors';
+import type { EffectorAction, RuleSource } from '@/types/effectors';
 
 // The evidence source as GET /api/rules/sources declares it (after camelCasing; field names
 // are values and stay verbatim).
@@ -57,4 +57,49 @@ export const evidenceSource: RuleSource = {
   events: [],
   functions: [],
   extensions: ['strings', 'lists', 'math'],
+};
+
+export const slackAction: EffectorAction = {
+  agent: 'agent-notify',
+  agentName: 'platform-notify',
+  name: 'notify-platform',
+  description: 'Short alert to platform channels',
+  plugin: 'slack',
+  effect: 'notify',
+  ruleKinds: ['state', 'event'],
+  targets: { include: ['slack-channel:#platform-*'], exclude: [] },
+  targetSchemes: [
+    {
+      name: 'slack-channel',
+      valuePattern: '#[a-z0-9_-]+',
+      description: 'channel name with #',
+      example: 'slack-channel:#platform',
+    },
+  ],
+  publishTargets: false,
+  supportsExceptions: false,
+  observations: [],
+  fresh: true,
+  instances: 1,
+};
+
+export const githubAction: EffectorAction = {
+  ...slackAction,
+  agent: 'agent-github',
+  agentName: 'platform-github',
+  name: 'apply-branch-baseline',
+  description: 'Re-apply the branch protection baseline',
+  plugin: 'github-settings',
+  effect: 'remediate-apply',
+  ruleKinds: ['state'],
+  targets: { include: ['github-repo:github.com/acme/*'], exclude: [] },
+  targetSchemes: [
+    {
+      name: 'github-repo',
+      valuePattern: 'github\\.com/[^/]+/[^/]+',
+      description: 'host/owner/repo',
+      example: 'github-repo:github.com/acme/repo-1',
+    },
+  ],
+  fresh: false,
 };
