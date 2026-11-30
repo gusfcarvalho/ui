@@ -1,0 +1,362 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
+import { useRules } from '../useRules';
+import { useRuleActions } from '../useRuleActions';
+import { useRulePreview } from '../useRulePreview';
+import { useRuleSources } from '../useRuleSources';
+import { useEffects } from '../useEffects';
+import { useEffectorActions, groupByAgent } from '../useEffectorActions';
+import { useAgentEffector, rulesFromConflict } from '../useAgentEffector';
+import { fieldErrorsOf, scopedFieldErrors, errorMessage } from '../errors';
+import { resetApiMock, respondWith, sent } from './apiMock';
+import type { EffectorAction } from '@/types/effectors';
+
+vi.mock('@/composables/axios', () => import('./apiMock'));
+
+const subjectDocument = {
+  id: 's1',
+  labels: { team_owner: 'payments', _agent: 'a1' },
+  review_deadline: '2026-12-01T00:00:00Z',
+};
+
+beforeEach(() => resetApiMock());
+
+describe('useRules', () => {
+  it('sends kebab-case and reads camelCased rules', async () => {
+    respondWith(() => ({
+      status: 201,
+      body: {
+        data: {
+          id: 'r1',
+          name: 'n',
+          trigger: { source: 'evidence', kind: 'state', when: 'true' },
+          actions: [
+            {
+              id: 'a1',
+              effector: { agent: 'ag', 'agent-name': 'platform', action: 'x' },
+              target: { identity: 'slack-channel:#a' },
+              'max-repeats': 3,
+              status: 'ok',
+            },
+          ],
+          'created-at': '2026-01-01T00:00:00Z',
+        },
+      },
+    }));
+    const { createRule } = useRules();
+    const rule = await createRule({
+      name: 'n',
+      description: '',
+      trigger: { source: 'evidence', when: 'true', for: '7d' },
+      actions: [
+        {
+          effector: { agent: 'ag', action: 'x' },
+          target: { identity: 'slack-channel:#a' },
+          maxRepeats: 3,
+          repeat: '24h',
+        },
+      ],
+    });
+    expect(sent[0].method).toBe('POST');
+    expect(sent[0].url).toBe('/api/rules');
+    expect(sent[0].body).toMatchObject({
+      trigger: { for: '7d' },
+      actions: [{ 'max-repeats': 3, repeat: '24h' }],
+    });
+    expect(rule?.actions[0].effector.agentName).toBe('platform');
+    expect(rule?.actions[0].maxRepeats).toBe(3);
+    expect(rule?.createdAt).toBe('2026-01-01T00:00:00Z');
+  });
+
+  it('PUT sends the rule fields only and toggles enabled', async () => {
+    respondWith(() => ({ body: { data: { id: 'r1' } } }));
+    const { updateRule, setRuleEnabled, listRules } = useRules();
+    await updateRule('r1', {
+      name: 'n',
+      description: 'd',
+      trigger: { source: 'evidence', when: 'true' },
+      actions: [
+        { effector: { agent: 'a', action: 'b' }, target: { identity: 'x:y' } },
+      ],
+    });
+    expect(sent[0].url).toBe('/api/rules/r1');
+    expect(sent[0].body).not.toHaveProperty('actions');
+    await setRuleEnabled('r1', false);
+    expect(sent[1]).toMatchObject({
+      method: 'PUT',
+      url: '/api/rules/r1/enabled',
+      body: { enabled: false },
+    });
+    respondWith(() => ({ body: { data: [] } }));
+    await listRules({ enabled: true });
+    expect(sent[2].params).toEqual({ enabled: true });
+  });
+});
+
+describe('useRuleActions', () => {
+  it('posts one action with exactly one target and kebab keys', async () => {
+    respondWith(() => ({ status: 201, body: { data: { id: 'a1' } } }));
+    const { createAction, updateAction, deleteAction } = useRuleActions();
+    await createAction('r1', {
+      effector: { agent: ' ag ', action: 'x' },
+      target: { identity: 'ignored', expr: '"slack-user:" + subject.id' },
+      delay: '',
+      maxRepeats: 0,
+    });
+    expect(sent[0].url).toBe('/api/rules/r1/actions');
+    expect(sent[0].body).toEqual({
+      effector: { agent: 'ag', action: 'x' },
+      target: { expr: '"slack-user:" + subject.id' },
+    });
+    await updateAction('r1', 'a1', {
+      effector: { agent: 'ag', action: 'x' },
+      target: { identity: 'slack-channel:#a' },
+      repeat: '24h',
+      maxRepeats: 2,
+    });
+    expect(sent[1]).toMatchObject({
+      method: 'PUT',
+      url: '/api/rules/r1/actions/a1',
+      body: { repeat: '24h', 'max-repeats': 2 },
+    });
+    respondWith(() => ({ status: 204, body: undefined }));
+    await deleteAction('r1', 'a1');
+    expect(sent[2]).toMatchObject({
+      method: 'DELETE',
+      url: '/api/rules/r1/actions/a1',
+    });
+    expect(sent[2].body).toBeUndefined();
+  });
+});
+
+describe('useRulePreview', () => {
+  it('keeps subject documents, labels and refs verbatim', async () => {
+    respondWith(() => ({
+      body: {
+        data: {
+          evaluated: 2,
+          matched: 1,
+          'duration-ms': 4,
+          'when-cost': { min: 1, max: 2 },
+          subjects: [{ id: 's1', title: 'S', document: subjectDocument }],
+          actions: [
+            {
+              index: 0,
+              'effector-status': 'ready',
+              status: 'ok',
+              'no-target': 0,
+              targets: [
+                {
+                  identity: 'slack-channel:#a',
+                  subjects: ['s1'],
+                  allowed: true,
+                  effect: {
+                    'repeat-count': 0,
+                    trigger: {
+                      source: 'evidence',
+                      subjects: [{ id: 's1', document: subjectDocument }],
+                    },
+                    applied: { refs: { message_ts: '1' } },
+                  },
+                },
+              ],
+            },
+          ],
+          errors: [],
+          warnings: [],
+        },
+      },
+    }));
+    const { runPreview, preview } = useRulePreview();
+    await runPreview({
+      name: '',
+      description: '',
+      trigger: { source: 'evidence', when: 'true' },
+    });
+    expect(sent[0].stopPaths).toContain('data.subjects.document');
+    const p = preview.value!;
+    expect(p.durationMs).toBe(4);
+    expect(p.subjects[0].document).toEqual(subjectDocument);
+    expect(p.actions[0].effectorStatus).toBe('ready');
+    const effect = p.actions[0].targets[0].effect!;
+    expect(effect.repeatCount).toBe(0);
+    expect(effect.trigger.subjects[0].document).toEqual(subjectDocument);
+    expect(effect.applied?.refs).toEqual({ message_ts: '1' });
+  });
+
+  it('maps a 422 to field errors', async () => {
+    respondWith(() => ({
+      status: 422,
+      body: {
+        errors: {
+          'trigger.when': 'line 1, col 9: undefined field staus',
+          'actions[0].target.identity': 'bad',
+        },
+      },
+    }));
+    const { runPreview, preview, fieldErrors } = useRulePreview();
+    await runPreview({
+      name: '',
+      description: '',
+      trigger: { source: 'evidence', when: 'subject.staus' },
+    });
+    expect(preview.value).toBeUndefined();
+    expect(fieldErrors.value['trigger.when']).toContain('staus');
+    expect(scopedFieldErrors(fieldErrors.value, 'actions[0].')).toEqual({
+      'target.identity': 'bad',
+    });
+  });
+});
+
+describe('useRuleSources', () => {
+  it('keeps snake_case field names (values, not keys)', async () => {
+    respondWith(() => ({
+      body: {
+        data: [
+          {
+            name: 'evidence',
+            'authz-resource': 'evidence',
+            subject: 'Subject',
+            variables: [{ name: 'subject', type: 'Subject' }],
+            types: [
+              {
+                name: 'Subject',
+                fields: [{ name: 'review_deadline', type: 'timestamp' }],
+              },
+            ],
+          },
+        ],
+      },
+    }));
+    const { sources, sourceByName } = useRuleSources();
+    await nextTick();
+    expect(sources.value[0].authzResource).toBe('evidence');
+    expect(sourceByName('evidence')?.types[0].fields[0].name).toBe(
+      'review_deadline',
+    );
+  });
+});
+
+describe('useEffects', () => {
+  it('keeps refs and document fields verbatim on an effect', async () => {
+    respondWith(() => ({
+      body: {
+        data: {
+          id: 'e1',
+          'rule-action-id': 'a1',
+          applied: { status: 'applied', refs: { message_ts: '1' } },
+          document: {
+            type: 'effect.apply',
+            effect: {
+              trigger: { subjects: [{ id: 's1', document: subjectDocument }] },
+              applied: { refs: { thread_ts: '2' } },
+              links: { ui_link: 'https://x' },
+            },
+          },
+        },
+      },
+    }));
+    const { getEffect } = useEffects();
+    const effect = await getEffect('e1');
+    expect(effect?.ruleActionId).toBe('a1');
+    expect(effect?.applied?.refs).toEqual({ message_ts: '1' });
+    expect(effect?.document?.effect?.trigger.subjects[0].document).toEqual(
+      subjectDocument,
+    );
+    expect(effect?.document?.effect?.applied?.refs).toEqual({ thread_ts: '2' });
+    expect(effect?.document?.effect?.links).toEqual({ ui_link: 'https://x' });
+  });
+
+  it('lists effects by state and redelivers', async () => {
+    respondWith(() => ({ body: { data: [] } }));
+    const { listRuleEffects, redeliverEffect } = useEffects();
+    await listRuleEffects('r1', 'active');
+    expect(sent[0]).toMatchObject({
+      url: '/api/rules/r1/effects',
+      params: { state: 'active' },
+    });
+    await redeliverEffect('e1');
+    expect(sent[1]).toMatchObject({
+      method: 'POST',
+      url: '/api/effects/e1/redeliver',
+    });
+  });
+});
+
+describe('useEffectorActions', () => {
+  it('filters with kebab query keys', async () => {
+    respondWith(() => ({ body: { data: [] } }));
+    const { listEffectorActions } = useEffectorActions();
+    await listEffectorActions({ kind: 'state', targetScheme: 'github-repo' });
+    expect(sent[0].params).toEqual({
+      kind: 'state',
+      'target-scheme': 'github-repo',
+    });
+  });
+
+  it('groups by agent name', () => {
+    const a = (agent: string, agentName: string, name: string) =>
+      ({ agent, agentName, name }) as EffectorAction;
+    const groups = groupByAgent([
+      a('2', 'zeta', 'b'),
+      a('1', 'alpha', 'y'),
+      a('1', 'alpha', 'x'),
+    ]);
+    expect(groups.map((g) => g.agentName)).toEqual(['alpha', 'zeta']);
+    expect(groups[0].actions.map((x) => x.name)).toEqual(['x', 'y']);
+  });
+});
+
+describe('useAgentEffector', () => {
+  it('returns the rules from a 409 and retries with confirm', async () => {
+    respondWith((req) =>
+      req.params?.confirm === 'delete-rules'
+        ? { status: 204, body: undefined }
+        : {
+            status: 409,
+            body: {
+              errors: { body: 'used by rules' },
+              rules: [{ id: 'r1', name: 'R' }],
+            },
+          },
+    );
+    const { deleteAgent } = useAgentEffector();
+    expect(await deleteAgent('ag')).toEqual({
+      deleted: false,
+      rules: [{ id: 'r1', name: 'R' }],
+    });
+    expect(await deleteAgent('ag', true)).toEqual({ deleted: true });
+    expect(sent[1].params).toEqual({ confirm: 'delete-rules' });
+  });
+
+  it('sets the base URL as base-url', async () => {
+    respondWith(() => ({ body: { data: { status: 'pending-verify' } } }));
+    const { setBaseUrl } = useAgentEffector();
+    await setBaseUrl('ag', 'https://agent.example');
+    expect(sent[0]).toMatchObject({
+      method: 'PUT',
+      url: '/api/admin/agents/ag/effector',
+      body: { 'base-url': 'https://agent.example' },
+    });
+  });
+
+  it('reads several 409 shapes', () => {
+    expect(
+      rulesFromConflict({ data: { rules: [{ id: 'a', name: 'A' }] } }),
+    ).toEqual([{ id: 'a', name: 'A' }]);
+    expect(
+      rulesFromConflict({ errors: { rules: [{ 'rule-id': 'b' }] } }),
+    ).toEqual([{ id: 'b', name: 'b' }]);
+    expect(rulesFromConflict(undefined)).toEqual([]);
+  });
+});
+
+describe('errors', () => {
+  it('reads field errors only from a 422 and messages from body', async () => {
+    respondWith(() => ({ status: 403, body: { errors: { body: 'no read' } } }));
+    const { getRule } = useRules();
+    const err = await getRule('x').catch((e: unknown) => e);
+    expect(fieldErrorsOf(err)).toBeUndefined();
+    expect(errorMessage(err, 'fallback')).toBe('no read');
+  });
+});
