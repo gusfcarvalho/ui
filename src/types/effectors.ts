@@ -362,9 +362,24 @@ export type AgentEffectorStatus =
 export interface AgentEffectorInstance {
   instanceId: string;
   version?: string;
-  revision?: number;
-  registeredAt?: string;
+  revision: number;
+  registeredAt: string;
   heartbeatAt?: string;
+  heldDigest?: string;
+  /** Seen within the API's InstanceStaleAfter. */
+  fresh: boolean;
+}
+
+/** An effector action as the agent's freshest instance registered it. */
+export interface AgentEffectorAction {
+  name: string;
+  description?: string;
+  plugin: string;
+  effect: string;
+  ruleKinds: RuleKind[];
+  targets: { include: string[]; exclude: string[] };
+  targetSchemes: EffectorTargetScheme[];
+  onClear?: string;
   fresh: boolean;
 }
 
@@ -377,15 +392,28 @@ export interface AgentEffectorRuleAction {
   status: RuleActionStatus;
 }
 
-/** GET /api/admin/agents/{id}/effector. */
+/** GET /api/admin/agents/{id}/effector (effector.AgentEffectorView). */
 export interface AgentEffector {
   agent: string;
+  agentName: string;
+  /** The base URL the admin set; deliveries go to `webhookUrl` under it. */
   baseUrl?: string;
+  webhookUrl?: string;
   status: AgentEffectorStatus;
   verifiedAt?: string;
+  verifiedKid?: string;
+  resyncRequested: boolean;
   instances: AgentEffectorInstance[];
-  actions: EffectorAction[];
-  ruleActions?: AgentEffectorRuleAction[];
+  actions: AgentEffectorAction[];
+  usedBy: AgentEffectorRuleAction[];
+  /** Webhook attempts over the last 24 hours. */
+  deliveries: { attempts: number; delivered: number; failed: number };
+  deliveryKeys?: {
+    kid: string;
+    alg: string;
+    publicKey: string;
+    status: string;
+  }[];
 }
 
 /** A rule that deleting an agent would delete (the 409 on DELETE /api/admin/agents/{id}). */

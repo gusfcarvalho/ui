@@ -46,7 +46,7 @@ export function useEffectorRequest<T>(
         : {}),
       ...(params ? { params } : {}),
     });
-    return (result.data.value as DataResponse<T> | undefined)?.data;
+    return (result?.data?.value as DataResponse<T> | undefined)?.data;
   }
 
   return { run, isLoading: api.isLoading, error: api.error };

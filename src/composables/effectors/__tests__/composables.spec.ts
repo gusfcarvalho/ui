@@ -314,9 +314,12 @@ describe('useAgentEffector', () => {
         ? { status: 204, body: undefined }
         : {
             status: 409,
+            // The API's shape: api.Error with the rules next to body.
             body: {
-              errors: { body: 'used by rules' },
-              rules: [{ id: 'r1', name: 'R' }],
+              errors: {
+                body: '1 rule(s) use this agent',
+                rules: [{ id: 'r1', name: 'R' }],
+              },
             },
           },
     );

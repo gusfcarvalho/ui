@@ -5,13 +5,11 @@ import { statusOf } from './errors';
 
 // An agent's effector side and the agent delete that also deletes its rules.
 //
-// These routes are specified in the effectors design (user interface and wire interface)
-// but may not exist in the API yet; every call to them lives here so the shapes are easy to
-// adjust:
+// Every call to the agent effector routes lives here, so their shapes are easy to adjust:
 //   GET  /api/admin/agents/{id}/effector          → AgentEffector
 //   PUT  /api/admin/agents/{id}/effector          {base-url}; resets to pending-verify
-//   POST /api/admin/agents/{id}/effector/resync
-//   DELETE /api/admin/agents/{id}                 → 409 listing the rules that would go
+//   POST /api/admin/agents/{id}/effector/resync   → 202
+//   DELETE /api/admin/agents/{id}                 → 409 {errors: {body, rules}} while rules use it
 //   DELETE /api/admin/agents/{id}?confirm=delete-rules
 
 export type AgentDeleteResult =
