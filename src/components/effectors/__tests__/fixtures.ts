@@ -1,4 +1,4 @@
-import type { EffectorAction, RuleSource } from '@/types/effectors';
+import type { Effect, EffectorAction, RuleSource } from '@/types/effectors';
 
 // The evidence source as GET /api/rules/sources declares it (after camelCasing; field names
 // are values and stay verbatim).
@@ -102,4 +102,26 @@ export const githubAction: EffectorAction = {
     },
   ],
   fresh: false,
+};
+
+export const effect: Effect = {
+  id: 'e1',
+  ruleId: 'r1',
+  ruleActionId: 'a1',
+  agent: 'ag',
+  effectorAction: 'notify-platform',
+  target: 'slack-channel:#platform',
+  state: 'active',
+  generation: 4,
+  transition: 'updated',
+  repeatCount: 0,
+  activeSince: '2026-01-01T00:00:00Z',
+  applied: { generation: 3, status: 'applied', at: '2026-01-01T00:00:00Z' },
+  held: true,
+  subjects: [
+    { id: 's1', matchedSince: '2026-01-01T00:00:00Z' },
+    { id: 's2', matchedSince: '2026-01-01T00:00:00Z' },
+  ],
+  createdAt: '',
+  updatedAt: '',
 };
