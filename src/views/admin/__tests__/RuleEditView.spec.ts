@@ -102,6 +102,7 @@ function mountView() {
         RuleActionDialog: RuleActionDialogStub,
         RouterLinkButton: { props: ['to'], template: '<a><slot /></a>' },
         Message: { template: '<div><slot /></div>' },
+        RulePreview: { props: ['input', 'disabled'], template: '<div />' },
       },
     },
   });

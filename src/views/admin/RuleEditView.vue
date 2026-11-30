@@ -67,6 +67,28 @@
         />
       </PageCard>
 
+      <PageCard>
+        <h2
+          class="text-lg font-semibold text-gray-900 dark:text-slate-200 mb-4"
+        >
+          Preview
+        </h2>
+        <RulePreview
+          :input="previewInput"
+          :disabled="saving || !form.when.trim()"
+          @field-errors="onPreviewErrors"
+        />
+      </PageCard>
+
+      <PageCard v-if="isEdit">
+        <h2
+          class="text-lg font-semibold text-gray-900 dark:text-slate-200 mb-4"
+        >
+          Recent expression errors
+        </h2>
+        <RuleErrors :errors="ruleErrors" :actions="savedActions" />
+      </PageCard>
+
       <div class="flex justify-end gap-2">
         <RouterLinkButton :to="cancelRoute">Cancel</RouterLinkButton>
         <PrimaryButton
@@ -106,6 +128,8 @@ import RouterLinkButton from '@/components/RouterLinkButton.vue';
 import RuleForm from '@/components/effectors/RuleForm.vue';
 import RuleActionList from '@/components/effectors/RuleActionList.vue';
 import RuleActionDialog from '@/components/effectors/RuleActionDialog.vue';
+import RulePreview from '@/components/effectors/RulePreview.vue';
+import RuleErrors from '@/components/effectors/RuleErrors.vue';
 import {
   actionInputFrom,
   draftFromAction,
@@ -125,7 +149,12 @@ import {
   useRuleSources,
   type FieldErrors,
 } from '@/composables/effectors';
-import type { EffectorAction, Rule } from '@/types/effectors';
+import type {
+  EffectorAction,
+  Rule,
+  RuleAction,
+  RuleError,
+} from '@/types/effectors';
 
 const route = useRoute();
 const router = useRouter();
@@ -171,9 +200,26 @@ const unscopedWarnings = computed(() =>
   warnings.value.filter((w) => !w.startsWith('trigger.when: ')),
 );
 
+const ruleErrors = shallowRef<RuleError[]>([]);
+const savedActions = shallowRef<RuleAction[]>([]);
+
 function applyRule(rule: Rule) {
   form.value = ruleFormFrom(rule);
   actions.value = rule.actions.map(draftFromAction);
+  ruleErrors.value = rule.errors ?? [];
+  savedActions.value = rule.actions;
+}
+
+// The preview evaluates the rule as written, with every action listed.
+function previewInput() {
+  return ruleInputFrom(form.value, actions.value);
+}
+
+function onPreviewErrors(errors: FieldErrors) {
+  fieldErrors.value = errors;
+  message.value = Object.keys(errors).length
+    ? 'The rule has errors; see the fields below.'
+    : undefined;
 }
 
 onMounted(async () => {
