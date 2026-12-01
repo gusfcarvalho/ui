@@ -98,7 +98,43 @@
         </label>
       </div>
       <template v-if="model.targetMode === 'identity'">
+        <!-- An action with accepted schemes: pick the scheme, type the value. -->
+        <div
+          v-if="schemes.length"
+          class="flex flex-col gap-2 sm:flex-row"
+          data-test="target-scheme-editor"
+        >
+          <select
+            :id="`${uid}-scheme`"
+            :value="currentScheme"
+            class="sm:w-56 shrink-0 px-3 py-2 rounded-md border border-ccf-300 dark:border-slate-700 bg-white dark:bg-slate-900 dark:text-slate-300"
+            :disabled="disabled"
+            aria-label="Target scheme"
+            data-test="target-scheme"
+            @change="setScheme(($event.target as HTMLSelectElement).value)"
+          >
+            <option
+              v-if="currentScheme && !schemeInfo"
+              :value="currentScheme"
+              disabled
+            >
+              {{ currentScheme }} (not accepted)
+            </option>
+            <option v-for="sc in schemes" :key="sc.name" :value="sc.name">
+              {{ sc.name }}
+            </option>
+          </select>
+          <FormInput
+            :model-value="identityParts.value"
+            :disabled="disabled"
+            :placeholder="valuePlaceholder"
+            aria-label="Target value"
+            data-test="target-value"
+            @update:model-value="setValue(String($event ?? ''))"
+          />
+        </div>
         <FormInput
+          v-else
           v-model="fields.identity.value"
           :disabled="disabled"
           :placeholder="identityPlaceholder"
@@ -112,19 +148,29 @@
         >
           {{ shownErrors['target.identity'] }}
         </p>
-        <ul
-          v-if="selected?.targetSchemes.length"
-          class="text-xs text-gray-500 dark:text-slate-400 mt-1 space-y-0.5"
+        <div
+          v-if="schemeInfo"
+          class="mt-1 space-y-0.5 text-xs text-gray-500 dark:text-slate-400"
           data-test="scheme-hints"
         >
-          <li v-for="s in selected.targetSchemes" :key="s.name">
-            <code>{{ s.name }}:</code>
-            {{ s.description || 'value' }}
-            <span v-if="s.example"
-              >— e.g. <code>{{ s.example }}</code></span
+          <p>
+            <code>{{ schemeInfo.name }}:</code>
+            {{ schemeInfo.description || 'value' }}
+          </p>
+          <p v-if="schemeInfo.valuePattern">
+            Format: <code class="break-all">{{ schemeInfo.valuePattern }}</code>
+            <span v-if="schemeInfo.example">
+              — e.g. <code>{{ schemeInfo.example }}</code></span
             >
-          </li>
-        </ul>
+          </p>
+          <p v-if="selected?.targets.include.length" data-test="include-hints">
+            This action only targets
+            <code>{{ selected.targets.include.join(', ') }}</code>
+            <span v-if="selected.targets.exclude.length">
+              except <code>{{ selected.targets.exclude.join(', ') }}</code>
+            </span>
+          </p>
+        </div>
       </template>
       <CelEditor
         v-else
@@ -135,6 +181,31 @@
         :readonly="disabled"
         hint='CEL returning a scheme:value string or a list of them, e.g. "slack-channel:#" + subject.labels["team"].'
       />
+      <div
+        v-if="model.targetMode === 'expr' && schemes.length"
+        class="mt-1 text-xs text-gray-500 dark:text-slate-400"
+        data-test="expr-scheme-hints"
+      >
+        <p>
+          {{ selected?.name }} accepts
+          {{ schemes.length === 1 ? 'this scheme' : 'these schemes' }}; other
+          identities are rejected (the preview flags them):
+        </p>
+        <ul class="mt-0.5 space-y-0.5">
+          <li v-for="sc in schemes" :key="sc.name">
+            <code>{{ sc.name }}:</code> {{ sc.description || 'value' }}
+            <span v-if="sc.example">
+              — e.g. <code>{{ sc.example }}</code></span
+            >
+          </li>
+        </ul>
+        <p v-if="selected?.targets.include.length" class="mt-0.5">
+          Allowed: <code>{{ selected.targets.include.join(', ') }}</code>
+          <span v-if="selected.targets.exclude.length">
+            except <code>{{ selected.targets.exclude.join(', ') }}</code>
+          </span>
+        </p>
+      </div>
     </fieldset>
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -196,6 +267,15 @@
         </p>
       </div>
     </div>
+
+    <EffectorParamsForm
+      v-if="selected && hasParams(selected.params)"
+      :key="selectedKey"
+      v-model="fields.params.value"
+      :params="selected.params"
+      :errors="paramServerErrors"
+      :disabled="disabled"
+    />
   </div>
 </template>
 
@@ -207,8 +287,14 @@ import { computed, ref, useId, watch } from 'vue';
 import FormInput from '@/components/forms/FormInput.vue';
 import CelEditor from './CelEditor.vue';
 import StatusTag from './StatusTag.vue';
-import { groupByAgent, type FieldErrors } from '@/composables/effectors';
-import type { RuleActionDraft } from './drafts';
+import EffectorParamsForm from './EffectorParamsForm.vue';
+import {
+  groupByAgent,
+  scopedFieldErrors,
+  type FieldErrors,
+} from '@/composables/effectors';
+import { acceptedSchemes, splitIdentity, type RuleActionDraft } from './drafts';
+import { hasParams, pruneParams } from './params';
 import { validateActionDraft } from './validate';
 import type { EffectorAction, RuleSource } from '@/types/effectors';
 
@@ -241,6 +327,7 @@ const fields = {
   expr: field('expr'),
   delay: field('delay'),
   repeat: field('repeat'),
+  params: field('params'),
 };
 const SEP = '::';
 const keyOf = (agent: string, action: string) =>
@@ -270,6 +357,11 @@ const shownErrors = computed<FieldErrors>(() => ({
   ...props.errors,
 }));
 
+/** The API's `params.<path>` errors, keyed by path for the params form. */
+const paramServerErrors = computed(() =>
+  scopedFieldErrors(props.errors, 'params.'),
+);
+
 const pickerError = computed(
   () =>
     props.errors['effector.agent'] ??
@@ -278,8 +370,49 @@ const pickerError = computed(
 );
 
 const identityPlaceholder = computed(
-  () => selected.value?.targetSchemes[0]?.example ?? 'slack-channel:#platform',
+  () => schemes.value[0]?.example ?? 'slack-channel:#platform',
 );
+
+// ── Target: the scheme is picked from the schemes the action accepts ─────────────────
+
+/** Only the schemes the chosen action accepts: a rule can't pick one it would reject. */
+const schemes = computed(() => acceptedSchemes(selected.value));
+
+const identityParts = computed(() => splitIdentity(model.value.identity));
+
+// The scheme picked before any value is typed (the identity is still empty).
+const pendingScheme = ref('');
+
+/** The identity's scheme, else the one picked, else the first accepted one. */
+const currentScheme = computed(
+  () =>
+    identityParts.value.scheme ||
+    (schemes.value.some((sc) => sc.name === pendingScheme.value)
+      ? pendingScheme.value
+      : '') ||
+    schemes.value[0]?.name ||
+    '',
+);
+
+const schemeInfo = computed(() =>
+  schemes.value.find((sc) => sc.name === currentScheme.value),
+);
+
+const valuePlaceholder = computed(() => {
+  const ex = schemeInfo.value?.example;
+  return ex ? splitIdentity(ex).value : 'value';
+});
+
+function setScheme(scheme: string) {
+  // A value written for another scheme rarely fits this one: start it over.
+  pendingScheme.value = scheme;
+  model.value = { ...model.value, identity: '' };
+}
+
+function setValue(value: string) {
+  const scheme = currentScheme.value;
+  model.value = { ...model.value, identity: value ? `${scheme}:${value}` : '' };
+}
 
 // Don't flag an empty identity before the user has typed one.
 const identityTouched = ref(
@@ -303,11 +436,19 @@ function pick(key: string) {
   const a = props.effectorActions.find(
     (x) => x.agent === agent && x.name === action,
   );
+  // Keep the identity only if the new action accepts its scheme, and only the parameters
+  // the new action can take.
+  const { scheme } = splitIdentity(model.value.identity);
+  const keepIdentity =
+    !scheme || acceptedSchemes(a).some((sc) => sc.name === scheme);
+  pendingScheme.value = '';
   model.value = {
     ...model.value,
     agent,
     action,
     agentName: a?.agentName ?? model.value.agentName,
+    identity: keepIdentity ? model.value.identity : '',
+    params: pruneParams(a?.params, model.value.params),
   };
 }
 

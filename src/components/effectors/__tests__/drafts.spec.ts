@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acceptedSchemes,
   actionInputFrom,
   checkIdentity,
+  patternMatches,
+  splitIdentity,
   draftFromAction,
   emptyRuleForm,
   isDuration,
@@ -32,10 +35,70 @@ describe('drafts', () => {
       /must match/,
     );
     expect(
-      checkIdentity('slack-channel:#platform', slackAction),
+      checkIdentity('slack-channel:#platform-alerts', slackAction),
     ).toBeUndefined();
+    // The action's include patterns (slack-channel:#platform-*) apply too.
+    expect(checkIdentity('slack-channel:#general', slackAction)).toMatch(
+      /only targets slack-channel:#platform-\*/,
+    );
+    expect(
+      checkIdentity('slack-channel:#platform-secret', {
+        ...slackAction,
+        targets: {
+          include: ['slack-channel:#platform-*'],
+          exclude: ['slack-channel:#platform-secret'],
+        },
+      }),
+    ).toMatch(/excludes slack-channel:#platform-secret/);
     // Without an action, only the syntax is checked.
     expect(checkIdentity('anything:goes')).toBeUndefined();
+  });
+
+  it('narrows schemes to the accepted ones and checks against them', () => {
+    const action = {
+      ...slackAction,
+      targetSchemes: [
+        ...slackAction.targetSchemes,
+        { name: 'slack-user', valuePattern: 'U[A-Z0-9]+' },
+      ],
+      acceptedSchemes: slackAction.targetSchemes,
+    };
+    expect(acceptedSchemes(action).map((s) => s.name)).toEqual([
+      'slack-channel',
+    ]);
+    // Declared by the plugin but not accepted by this action.
+    expect(checkIdentity('slack-user:U123', action)).toMatch(
+      /doesn't accept the slack-user scheme \(accepts slack-channel\)/,
+    );
+    // Older APIs without accepted-schemes: every declared scheme.
+    expect(acceptedSchemes(slackAction)).toBe(slackAction.targetSchemes);
+    expect(acceptedSchemes(undefined)).toEqual([]);
+  });
+
+  it('splits identities and matches target globs like the API', () => {
+    expect(splitIdentity('slack-channel:#a:b')).toEqual({
+      scheme: 'slack-channel',
+      value: '#a:b',
+    });
+    expect(splitIdentity('plain')).toEqual({ scheme: '', value: 'plain' });
+    expect(patternMatches('slack-handle:*', 'slack-handle:alice')).toBe(true);
+    expect(patternMatches('slack-handle:*', 'slack-user:alice')).toBe(false);
+    expect(
+      patternMatches(
+        'github-repo:github.com/acme/*',
+        'github-repo:github.com/acme/x/y',
+      ),
+    ).toBe(false);
+    expect(
+      patternMatches(
+        'github-repo:github.com/**',
+        'github-repo:github.com/acme/x',
+      ),
+    ).toBe(true);
+    expect(patternMatches('x:a?c', 'x:abc')).toBe(true);
+    expect(patternMatches('x:a.c', 'x:abc')).toBe(false);
+    expect(patternMatches('x:a\\*', 'x:a*')).toBe(true);
+    expect(patternMatches('x:a\\*', 'x:ab')).toBe(false);
   });
 
   it('round-trips an action and builds the rule input', () => {
@@ -45,6 +108,7 @@ describe('drafts', () => {
       target: { expr: '"slack-user:" + subject.id' },
       repeat: '24h',
       maxRepeats: 3,
+      params: { show_labels: false, on: { repeated: { text: 'x' } } },
       status: 'ok',
       createdAt: '',
       updatedAt: '',
@@ -57,7 +121,11 @@ describe('drafts', () => {
       delay: '',
       repeat: '24h',
       maxRepeats: 3,
+      params: { show_labels: false, on: { repeated: { text: 'x' } } },
     });
+    expect(draftFromAction({ ...action, params: undefined }).params).toEqual(
+      {},
+    );
     const form = { ...emptyRuleForm(), name: ' R ', when: 'true', for: '7d' };
     expect(ruleInputFrom(form, [draft])).toMatchObject({
       name: 'R',
@@ -72,7 +140,7 @@ describe('drafts', () => {
         ...draftFromAction({
           id: 'a',
           effector: { agent: 'ag', action: 'notify' },
-          target: { identity: 'slack-channel:#a' },
+          target: { identity: 'slack-channel:#platform-a' },
           status: 'ok',
           createdAt: '',
           updatedAt: '',

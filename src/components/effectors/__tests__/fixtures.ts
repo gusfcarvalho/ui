@@ -1,4 +1,10 @@
-import type { Effect, EffectorAction, RuleSource } from '@/types/effectors';
+import type {
+  Effect,
+  EffectorAction,
+  EffectorTargetScheme,
+  ParamSchema,
+  RuleSource,
+} from '@/types/effectors';
 
 // The evidence source as GET /api/rules/sources declares it (after camelCasing; field names
 // are values and stay verbatim).
@@ -124,4 +130,162 @@ export const effect: Effect = {
   ],
   createdAt: '',
   updatedAt: '',
+};
+
+// ── Action parameters (as GET /api/effector-actions returns them: keys verbatim) ──────
+
+const variables = [
+  { name: '.Rule', description: "The rule's name" },
+  { name: '.Subject.Title', description: "The subject's title" },
+];
+
+/** Every construct of the schema subset, shaped like the Slack plugin's schema. */
+export const slackParamsSchema: ParamSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    on: {
+      type: 'object',
+      title: 'Per transition',
+      description: 'What to do on each transition',
+      properties: {
+        cleared: {
+          type: 'object',
+          title: 'Cleared',
+          description: 'Subjects leaving, and the effect clearing',
+          properties: {
+            resolve: { type: 'boolean', title: 'Resolve', default: true },
+            text: {
+              type: 'string',
+              format: 'template',
+              title: 'Reply text',
+              default: 'No longer matching.',
+              'x-ccf-variables': variables,
+            },
+          },
+        },
+        repeated: {
+          type: 'object',
+          title: 'Repeated',
+          description: 'A repeat',
+          properties: {
+            reply: { type: 'boolean', title: 'Reply', default: true },
+            text: {
+              type: 'string',
+              format: 'template',
+              title: 'Reply text',
+              default: 'Reminder {{.RepeatCount}}',
+              'x-ccf-variables': variables,
+            },
+          },
+        },
+        activated: {
+          type: 'object',
+          title: 'Activated',
+          properties: {
+            post: { type: 'boolean', title: 'Post', default: true },
+          },
+        },
+      },
+    },
+    layout: {
+      type: 'string',
+      enum: ['short', 'detailed'],
+      title: 'Layout',
+      default: 'detailed',
+      description: 'One line per subject, or details',
+    },
+    style: {
+      type: 'string',
+      enum: ['neutral', 'good', 'bad', 'warning'],
+      title: 'Style',
+      default: 'neutral',
+    },
+    title: {
+      type: 'string',
+      format: 'template',
+      title: 'Title',
+      default: '{{.Rule}}',
+      description: 'The message title (Go text/template)',
+      'x-ccf-variables': variables,
+    },
+    footer: { type: 'string', title: 'Footer', maxLength: 10 },
+    show_labels: {
+      type: 'boolean',
+      title: 'Show labels',
+      default: true,
+      description: "List the subject's labels",
+    },
+    max_lines: { type: 'integer', minimum: 1, maximum: 20, default: 5 },
+    mentions: {
+      type: 'array',
+      title: 'Mentions',
+      items: { type: 'string', enum: ['here', 'channel', 'owner'] },
+      default: ['owner'],
+    },
+  },
+};
+
+const slackEffectiveDefaults = {
+  on: {
+    activated: { post: true },
+    cleared: { resolve: true, text: 'No longer matching.' },
+    repeated: { reply: true, text: 'Reminder {{.RepeatCount}}' },
+  },
+  style: 'neutral',
+  title: '{{.Rule}}',
+  show_labels: true,
+  max_lines: 5,
+  mentions: ['owner'],
+};
+
+const channelScheme: EffectorTargetScheme = {
+  name: 'slack-channel',
+  valuePattern: '^(#[a-z0-9._-]{1,80}|C[A-Z0-9]{8,})$',
+  description: 'A Slack channel, by #name or by channel ID',
+  example: 'slack-channel:#platform-alerts',
+};
+const handleScheme: EffectorTargetScheme = {
+  name: 'slack-handle',
+  valuePattern: '^[a-z0-9._-]{1,80}$',
+  description: 'A Slack username',
+  example: 'slack-handle:alice',
+};
+const userScheme: EffectorTargetScheme = {
+  name: 'slack-user',
+  valuePattern: '^[UW][A-Z0-9]{8,}$',
+  description: 'A Slack member ID',
+  example: 'slack-user:U0123ABCDE',
+};
+
+/** Accepts slack-channel only; the operator locks `layout` to short. */
+export const notifyChannel: EffectorAction = {
+  ...slackAction,
+  name: 'notify-channel',
+  description: 'Short alert to a ccf channel',
+  targets: { include: ['slack-channel:#ccf-*'], exclude: [] },
+  targetSchemes: [channelScheme, userScheme, handleScheme],
+  acceptedSchemes: [channelScheme],
+  params: {
+    schema: slackParamsSchema,
+    defaults: { layout: 'short' },
+    locked: ['layout'],
+    effectiveDefaults: { ...slackEffectiveDefaults, layout: 'short' },
+  },
+};
+
+/** Accepts slack-handle only; nothing locked. */
+export const notifyOwner: EffectorAction = {
+  ...slackAction,
+  name: 'notify-owner',
+  description: 'DM the owner',
+  targets: { include: ['slack-handle:*'], exclude: [] },
+  targetSchemes: [channelScheme, userScheme, handleScheme],
+  acceptedSchemes: [handleScheme],
+  params: {
+    schema: slackParamsSchema,
+    defaults: { layout: 'detailed' },
+    locked: [],
+    effectiveDefaults: { ...slackEffectiveDefaults, layout: 'detailed' },
+  },
 };

@@ -3,7 +3,14 @@ import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import RuleActionForm from '../RuleActionForm.vue';
 import { emptyActionDraft, type RuleActionDraft } from '../drafts';
-import { evidenceSource, githubAction, slackAction } from './fixtures';
+import {
+  evidenceSource,
+  githubAction,
+  notifyChannel,
+  notifyOwner,
+  slackAction,
+} from './fixtures';
+import type { EffectorAction } from '@/types/effectors';
 
 vi.mock('@/components/code-editor', async () => {
   const stub = await import('./codeEditorStub');
@@ -12,13 +19,17 @@ vi.mock('@/components/code-editor', async () => {
   return { CodeEditor: stub.CodeEditor, parseCelIssues: real.parseCelIssues };
 });
 
-function mountForm(draft: RuleActionDraft = emptyActionDraft(), errors = {}) {
+function mountForm(
+  draft: RuleActionDraft = emptyActionDraft(),
+  errors = {},
+  effectorActions: EffectorAction[] = [slackAction, githubAction],
+) {
   const wrapper = mount(RuleActionForm, {
     props: {
       modelValue: draft,
       'onUpdate:modelValue': (v: RuleActionDraft) =>
         wrapper.setProps({ modelValue: v }),
-      effectorActions: [slackAction, githubAction],
+      effectorActions,
       source: evidenceSource,
       errors,
     },
@@ -51,9 +62,11 @@ describe('RuleActionForm', () => {
     expect(wrapper.find('[data-test="action-details"]').text()).toContain(
       'slack-channel:#platform-*',
     );
-    expect(wrapper.find('[data-test="scheme-hints"]').text()).toContain(
-      'channel name with # — e.g. slack-channel:#platform',
-    );
+    const hints = wrapper.find('[data-test="scheme-hints"]').text();
+    expect(hints).toContain('slack-channel: channel name with #');
+    expect(hints).toContain('Format: #[a-z0-9_-]+');
+    expect(hints).toContain('e.g. slack-channel:#platform');
+    expect(hints).toContain('only targets slack-channel:#platform-*');
   });
 
   it('validates a fixed identity against the value-pattern', async () => {
@@ -62,15 +75,21 @@ describe('RuleActionForm', () => {
       agent: 'agent-notify',
       action: 'notify-platform',
     });
-    const input = wrapper.find('[data-test="target-identity"]');
+    const input = wrapper.find('[data-test="target-value"]');
     expect(wrapper.find('[data-test="target-identity-error"]').exists()).toBe(
       false,
     );
-    await input.setValue('slack-channel:platform');
+    await input.setValue('platform');
+    expect(current(wrapper).identity).toBe('slack-channel:platform');
     expect(
       wrapper.find('[data-test="target-identity-error"]').text(),
     ).toContain('must match #[a-z0-9_-]+ (channel name with #)');
-    await input.setValue('slack-channel:#platform');
+    await input.setValue('#general');
+    expect(
+      wrapper.find('[data-test="target-identity-error"]').text(),
+    ).toContain('only targets slack-channel:#platform-*');
+    await input.setValue('#platform-alerts');
+    expect(current(wrapper).identity).toBe('slack-channel:#platform-alerts');
     expect(wrapper.find('[data-test="target-identity-error"]').exists()).toBe(
       false,
     );
@@ -107,5 +126,117 @@ describe('RuleActionForm', () => {
     await nextTick();
     expect(wrapper.text()).toContain('old-agent / notify (not registered)');
     expect(wrapper.text()).toContain('has no effector action');
+  });
+
+  it('narrows the scheme dropdown to the schemes the action accepts', async () => {
+    const actions = [notifyChannel, notifyOwner];
+    const wrapper = mountForm(emptyActionDraft(), {}, actions);
+    // No action yet: a free-text identity.
+    expect(wrapper.find('[data-test="target-identity"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="target-scheme"]').exists()).toBe(false);
+
+    const picker = wrapper.find('[data-test="action-picker"]');
+    await picker.setValue('agent-notify::notify-channel');
+    const options = () =>
+      wrapper
+        .findAll('[data-test="target-scheme"] option')
+        .map((o) => o.text());
+    // The plugin declares three schemes; the action accepts one.
+    expect(options()).toEqual(['slack-channel']);
+    expect(
+      wrapper.find('[data-test="target-value"]').attributes('placeholder'),
+    ).toBe('#platform-alerts');
+    await wrapper.find('[data-test="target-value"]').setValue('#ccf-alerts');
+    expect(current(wrapper).identity).toBe('slack-channel:#ccf-alerts');
+    expect(wrapper.find('[data-test="target-identity-error"]').exists()).toBe(
+      false,
+    );
+
+    // Switching to an action that rejects the scheme resets the identity.
+    await picker.setValue('agent-notify::notify-owner');
+    expect(options()).toEqual(['slack-handle']);
+    expect(current(wrapper).identity).toBe('');
+    await wrapper.find('[data-test="target-value"]').setValue('alice');
+    expect(current(wrapper).identity).toBe('slack-handle:alice');
+
+    // Expression mode lists the accepted schemes as hints.
+    await wrapper.find('[data-test="target-mode-expr"]').setValue(true);
+    const hints = wrapper.find('[data-test="expr-scheme-hints"]').text();
+    expect(hints).toContain('slack-handle:');
+    expect(hints).not.toContain('slack-channel:');
+    expect(hints).toContain('Allowed: slack-handle:*');
+  });
+
+  it('keeps a compatible identity and shows an unaccepted scheme as such', async () => {
+    const wrapper = mountForm(
+      {
+        ...emptyActionDraft(),
+        agent: 'agent-notify',
+        action: 'notify-channel',
+        identity: 'slack-user:U0123ABCDE',
+      },
+      {},
+      [notifyChannel, notifyOwner],
+    );
+    await nextTick();
+    expect(
+      wrapper
+        .findAll('[data-test="target-scheme"] option')
+        .map((o) => o.text()),
+    ).toEqual(['slack-user (not accepted)', 'slack-channel']);
+    expect(
+      wrapper.find('[data-test="target-identity-error"]').text(),
+    ).toContain("doesn't accept the slack-user scheme (accepts slack-channel)");
+    // Picking the accepted scheme starts the value over.
+    await wrapper.find('[data-test="target-scheme"]').setValue('slack-channel');
+    expect(current(wrapper).identity).toBe('');
+  });
+
+  it('edits params with the schema form and prunes them on action change', async () => {
+    const wrapper = mountForm(
+      {
+        ...emptyActionDraft(),
+        agent: 'agent-notify',
+        action: 'notify-owner',
+        identity: 'slack-handle:alice',
+      },
+      {},
+      [notifyChannel, notifyOwner],
+    );
+    const form = wrapper.find('[data-test="params-form"]');
+    expect(form.exists()).toBe(true);
+    expect(form.text()).toContain('Customise (0 set)');
+    await wrapper.find('[data-test="params-toggle"]').trigger('click');
+    await wrapper.find('[data-param-path="layout"] select').setValue('short');
+    await wrapper.find('[data-param-path="style"] select').setValue('bad');
+    expect(current(wrapper).params).toEqual({ layout: 'short', style: 'bad' });
+
+    // notify-channel locks layout: switching drops it and shows the operator's value.
+    await wrapper
+      .find('[data-test="action-picker"]')
+      .setValue('agent-notify::notify-channel');
+    expect(current(wrapper).params).toEqual({ style: 'bad' });
+    await wrapper.find('[data-test="params-toggle"]').trigger('click');
+    expect(
+      wrapper
+        .find('[data-param-path="layout"] [data-test="param-locked"]')
+        .text(),
+    ).toContain('short');
+  });
+
+  it("shows the API's params errors on their fields", async () => {
+    const wrapper = mountForm(
+      {
+        ...emptyActionDraft(),
+        agent: 'agent-notify',
+        action: 'notify-owner',
+        identity: 'slack-handle:alice',
+        params: { style: 'bad' },
+      },
+      { 'params.style': 'nope' },
+      [notifyChannel, notifyOwner],
+    );
+    await nextTick();
+    expect(wrapper.find('[data-test="param-error-style"]').text()).toBe('nope');
   });
 });

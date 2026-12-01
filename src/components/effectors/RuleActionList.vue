@@ -33,6 +33,26 @@
               }}<span v-if="a.maxRepeats">, up to {{ a.maxRepeats }}</span>
             </span>
           </p>
+          <div
+            v-if="paramLeaves(a.params).length"
+            class="text-xs text-gray-600 dark:text-slate-400"
+            data-test="rule-action-params"
+          >
+            <span class="text-gray-500 dark:text-slate-400">Parameters:</span>
+            <dl class="mt-0.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+              <template v-for="leaf in paramLeaves(a.params)" :key="leaf.path">
+                <dt>
+                  <code>{{ leaf.path }}</code>
+                </dt>
+                <dd class="min-w-0">
+                  <code
+                    class="whitespace-pre-wrap break-all text-gray-800 dark:text-slate-200"
+                    >{{ formatParamValue(leaf.value) }}</code
+                  >
+                </dd>
+              </template>
+            </dl>
+          </div>
           <p
             v-for="(msg, field) in errorsFor(i)"
             :key="field"
@@ -79,6 +99,7 @@ import SecondaryButton from '@/volt/SecondaryButton.vue';
 import TertiaryButton from '@/volt/TertiaryButton.vue';
 import StatusTag from './StatusTag.vue';
 import { targetSummary, type RuleActionDraft } from './drafts';
+import { formatParamValue, paramLeaves } from './params';
 import { scopedFieldErrors, type FieldErrors } from '@/composables/effectors';
 
 const props = withDefaults(

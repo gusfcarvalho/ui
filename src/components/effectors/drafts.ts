@@ -5,6 +5,7 @@ import type {
   Rule,
   RuleAction,
   RuleActionInput,
+  RuleActionParams,
   RuleActionStatus,
   RuleInput,
 } from '@/types/effectors';
@@ -32,6 +33,8 @@ export interface RuleActionDraft {
   delay: string;
   repeat: string;
   maxRepeats: number | null;
+  /** Only the parameter values the rule sets (keys verbatim). */
+  params: RuleActionParams;
   status?: RuleActionStatus;
 }
 
@@ -67,6 +70,7 @@ export function emptyActionDraft(): RuleActionDraft {
     delay: '',
     repeat: '',
     maxRepeats: null,
+    params: {},
   };
 }
 
@@ -83,6 +87,7 @@ export function draftFromAction(action: RuleAction): RuleActionDraft {
     delay: action.delay ?? '',
     repeat: action.repeat ?? '',
     maxRepeats: action.maxRepeats ?? null,
+    params: action.params ?? {},
     status: action.status,
   };
 }
@@ -97,6 +102,7 @@ export function actionInputFrom(draft: RuleActionDraft): RuleActionInput {
     delay: draft.delay,
     repeat: draft.repeat,
     maxRepeats: draft.maxRepeats ?? undefined,
+    params: draft.params,
   };
 }
 
@@ -127,19 +133,74 @@ export function isDuration(value: string): boolean {
 
 const SCHEME = /^[a-z][a-z0-9-]*$/;
 
-/** The target scheme an identity names, if the action declares it. */
+/**
+ * The schemes a rule can pick for an action: the plugin's schemes that appear in the action's
+ * `targets.include` (the API's `accepted-schemes`), or every declared scheme from older APIs.
+ */
+export function acceptedSchemes(
+  action?: EffectorAction,
+): EffectorTargetScheme[] {
+  if (!action) return [];
+  return action.acceptedSchemes ?? action.targetSchemes;
+}
+
+/** The accepted target scheme an identity names, if any. */
 export function schemeOf(
   identity: string,
   action?: EffectorAction,
 ): EffectorTargetScheme | undefined {
   const scheme = identity.split(':', 1)[0];
-  return action?.targetSchemes.find((s) => s.name === scheme);
+  return acceptedSchemes(action).find((s) => s.name === scheme);
+}
+
+/** `scheme:value` split at the first ':'; no ':' means no scheme yet. */
+export function splitIdentity(identity: string): {
+  scheme: string;
+  value: string;
+} {
+  const idx = identity.indexOf(':');
+  return idx < 0
+    ? { scheme: '', value: identity }
+    : { scheme: identity.slice(0, idx), value: identity.slice(idx + 1) };
+}
+
+/**
+ * A target pattern's glob as a RegExp, as the API compiles it (pkg/effector/targets): `*`
+ * any run except '/', `**` any run, `?` one character except '/', `\` escapes.
+ */
+export function globRegExp(glob: string): RegExp {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '\\' && i + 1 < glob.length) {
+      re += glob[++i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    } else if (c === '*' && glob[i + 1] === '*') {
+      re += '.*';
+      i++;
+    } else if (c === '*') {
+      re += '[^/]*';
+    } else if (c === '?') {
+      re += '[^/]';
+    } else {
+      re += c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** Whether a `scheme:glob` target pattern matches an identity. */
+export function patternMatches(pattern: string, identity: string): boolean {
+  const p = splitIdentity(pattern);
+  const id = splitIdentity(identity);
+  if (!p.scheme || p.scheme !== id.scheme) return false;
+  return globRegExp(p.value).test(id.value);
 }
 
 /**
  * Client-side check of a fixed identity: `scheme:value` syntax, a scheme the action
- * declares, and the scheme's `value-pattern` (RE2, anchored; JS RegExp covers the common
- * subset, and the API checks again). Returns an error message, or undefined when it passes.
+ * accepts, the scheme's `value-pattern` (RE2, anchored; JS RegExp covers the common subset,
+ * and the API checks again) and the action's include/exclude patterns. Returns an error
+ * message, or undefined when it passes.
  */
 export function checkIdentity(
   identity: string,
@@ -156,7 +217,9 @@ export function checkIdentity(
   if (!action) return undefined;
   const declared = schemeOf(value, action);
   if (!declared) {
-    const names = action.targetSchemes.map((s) => s.name).join(', ');
+    const names = acceptedSchemes(action)
+      .map((s) => s.name)
+      .join(', ');
     return `${action.name} doesn't accept the ${scheme} scheme${names ? ` (accepts ${names})` : ''}.`;
   }
   if (declared.valuePattern) {
@@ -170,6 +233,12 @@ export function checkIdentity(
       return `The value must match ${declared.valuePattern}${declared.description ? ` (${declared.description})` : ''}.`;
     }
   }
+  const { include, exclude } = action.targets;
+  if (include.length && !include.some((p) => patternMatches(p, value))) {
+    return `${action.name} only targets ${include.join(', ')}.`;
+  }
+  const excluded = exclude.find((p) => patternMatches(p, value));
+  if (excluded) return `${action.name} excludes ${excluded}.`;
   return undefined;
 }
 

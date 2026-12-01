@@ -143,6 +143,7 @@ import {
 import {
   errorMessage,
   fieldErrorsOf,
+  scopedFieldErrors,
   useEffectorActions,
   useRuleActions,
   useRules,
@@ -303,7 +304,11 @@ const actionSaving = ref(false);
 
 function openAction(index?: number) {
   editingIndex.value = index;
-  actionErrors.value = {};
+  // A new rule's actions are saved with it: show the create's errors for this one.
+  actionErrors.value =
+    !ruleId.value && index !== undefined
+      ? scopedFieldErrors(fieldErrors.value, `actions[${index}].`)
+      : {};
   actionMessage.value = undefined;
   actionDialog.value = true;
 }
