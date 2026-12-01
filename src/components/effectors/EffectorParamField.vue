@@ -13,14 +13,16 @@
           >set</span
         >
       </label>
+      <!-- Also offered on a locked field the rule still sets (locked after it was saved):
+           the value has to go before the action can be saved again. -->
       <button
-        v-if="isSet && !locked && !disabled"
+        v-if="isSet && !disabled"
         type="button"
         class="text-xs text-blue-600 hover:underline dark:text-blue-400"
         :data-test="`param-reset-${path}`"
         @click="emit('reset')"
       >
-        Reset to default
+        {{ locked ? "Remove the rule's value" : 'Reset to default' }}
       </button>
     </div>
     <p

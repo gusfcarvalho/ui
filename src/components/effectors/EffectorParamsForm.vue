@@ -1,6 +1,6 @@
 <template>
   <section
-    v-if="sections.length"
+    v-if="sections.length || setCount"
     class="rounded-md border border-ccf-300 dark:border-slate-700"
     data-test="params-form"
   >
@@ -105,6 +105,16 @@
         data-test="params-orphan-error"
       >
         {{ path }}: {{ msg }}
+        <!-- A value the form has no field for can't be edited, only removed. -->
+        <button
+          v-if="!disabled && getPath(model, String(path)) !== undefined"
+          type="button"
+          class="ml-1 text-xs text-blue-600 hover:underline dark:text-blue-400"
+          :data-test="`params-orphan-remove-${path}`"
+          @click="reset(String(path))"
+        >
+          Remove
+        </button>
       </p>
     </div>
   </section>

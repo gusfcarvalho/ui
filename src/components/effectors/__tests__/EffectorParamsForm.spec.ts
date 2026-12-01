@@ -219,4 +219,46 @@ describe('EffectorParamsForm', () => {
     const w = mountForm({ schema: null });
     expect(w.find('[data-test="params-form"]').exists()).toBe(false);
   });
+
+  // A saved rule action whose params stopped matching (the operator locked a field, the
+  // plugin dropped one) is degraded until they're fixed: the form must let the user remove
+  // them, or the action can never be saved again.
+  it('removes a value the operator has since locked', async () => {
+    const w = mountForm(
+      notifyChannel.params!,
+      { layout: 'detailed', style: 'bad' },
+      { expanded: true },
+    );
+    const layout = field(w, 'layout');
+    expect(layout.find('[data-test="param-locked"]').exists()).toBe(true);
+    expect(layout.find('[data-test="param-error-layout"]').text()).toContain(
+      'Locked by the operator',
+    );
+    await w.find('[data-test="param-reset-layout"]').trigger('click');
+    expect(current(w)).toEqual({ style: 'bad' });
+  });
+
+  it('removes values the schema no longer declares', async () => {
+    const w = mountForm(
+      notifyOwner.params!,
+      { bogus: 1, on: { gone: { text: 'x' } }, style: 'bad' },
+      { expanded: true },
+    );
+    await w.find('[data-test="params-orphan-remove-bogus"]').trigger('click');
+    await w
+      .find('[data-test="params-orphan-remove-on.gone.text"]')
+      .trigger('click');
+    expect(current(w)).toEqual({ style: 'bad' });
+  });
+
+  it('shows values set on an action that takes no parameters, to remove them', async () => {
+    const w = mountForm({ schema: null }, { layout: 'short' });
+    expect(w.find('[data-test="params-form"]').exists()).toBe(true);
+    await open(w);
+    expect(w.find('[data-test="params-orphan-error"]').text()).toContain(
+      'takes no parameters',
+    );
+    await w.find('[data-test="params-orphan-remove-layout"]').trigger('click');
+    expect(current(w)).toEqual({});
+  });
 });

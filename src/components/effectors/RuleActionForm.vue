@@ -269,7 +269,10 @@
     </div>
 
     <EffectorParamsForm
-      v-if="selected && hasParams(selected.params)"
+      v-if="
+        selected &&
+        (hasParams(selected.params) || countSet(fields.params.value) > 0)
+      "
       :key="selectedKey"
       v-model="fields.params.value"
       :params="selected.params"
@@ -294,7 +297,7 @@ import {
   type FieldErrors,
 } from '@/composables/effectors';
 import { acceptedSchemes, splitIdentity, type RuleActionDraft } from './drafts';
-import { hasParams, pruneParams } from './params';
+import { countSet, hasParams, pruneParams } from './params';
 import { validateActionDraft } from './validate';
 import type { EffectorAction, RuleSource } from '@/types/effectors';
 
