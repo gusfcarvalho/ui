@@ -1,12 +1,12 @@
 // A stand-in for `useDataApi` that behaves like the real client on the wire: request bodies
-// go through the transformRequest the composable passed (the real decamelizeKeys), and the
+// go through the transformRequest the composable passed (the real decamelizeKeys or
+// decamelizeKeysExcept), and the
 // canned server body is camelCased with the composable's `camelcaseStopPaths`, exactly as
 // the response interceptor does.
 //
 // Usage: vi.mock('@/composables/axios', () => import('./apiMock'));
 import { shallowRef } from 'vue';
 import camelcaseKeys from 'camelcase-keys';
-import { default as _decamelizeKeys } from 'decamelize-keys';
 import { AxiosError, AxiosHeaders, type AxiosRequestConfig } from 'axios';
 
 export interface SentRequest {
@@ -32,15 +32,12 @@ export function resetApiMock() {
   responder = () => ({ body: { data: null } });
 }
 
-export function decamelizeKeys(data: unknown, headers: AxiosHeaders) {
-  headers.set('Content-Type', 'application/json');
-  return JSON.stringify(
-    _decamelizeKeys(data as Record<string, unknown>, {
-      separator: '-',
-      deep: true,
-    }),
-  );
-}
+// The real request transforms (they have no store or router dependencies).
+export {
+  decamelizeKeys,
+  decamelizeKeysExcept,
+  jsonBody,
+} from '@/composables/axios/caseKeys';
 
 export function useDataApi<T>(
   url?: string | null,

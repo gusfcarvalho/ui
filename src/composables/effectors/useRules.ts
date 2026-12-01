@@ -1,5 +1,6 @@
 import type { Rule, RuleInput } from '@/types/effectors';
 import { useEffectorRequest } from './request';
+import { RULE_REQUEST_STOP_PATHS, RULE_STOP_PATHS } from './stopPaths';
 
 export interface RuleListFilter {
   source?: string;
@@ -9,12 +10,16 @@ export interface RuleListFilter {
 // Rules: GET/POST /api/rules, GET/PUT/DELETE /api/rules/{id}, PUT /api/rules/{id}/enabled.
 // PUT changes the rule's own fields only; actions have their own routes (useRuleActions).
 export function useRules() {
-  const listReq = useEffectorRequest<Rule[]>('GET');
-  const getReq = useEffectorRequest<Rule>('GET');
-  const createReq = useEffectorRequest<Rule>('POST');
-  const updateReq = useEffectorRequest<Rule>('PUT');
+  const listReq = useEffectorRequest<Rule[]>('GET', RULE_STOP_PATHS);
+  const getReq = useEffectorRequest<Rule>('GET', RULE_STOP_PATHS);
+  const createReq = useEffectorRequest<Rule>(
+    'POST',
+    RULE_STOP_PATHS,
+    RULE_REQUEST_STOP_PATHS,
+  );
+  const updateReq = useEffectorRequest<Rule>('PUT', RULE_STOP_PATHS);
   const deleteReq = useEffectorRequest<void>('DELETE');
-  const enabledReq = useEffectorRequest<Rule>('PUT');
+  const enabledReq = useEffectorRequest<Rule>('PUT', RULE_STOP_PATHS);
 
   async function listRules(filter: RuleListFilter = {}): Promise<Rule[]> {
     return (

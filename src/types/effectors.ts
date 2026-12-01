@@ -43,7 +43,15 @@ export interface RuleActionInput {
   delay?: string;
   repeat?: string;
   maxRepeats?: number;
+  /**
+   * Values for the effector action's parameters: only the fields the rule sets, nested as
+   * the action's schema declares them. Keys verbatim (never key-converted).
+   */
+  params?: RuleActionParams;
 }
+
+/** A rule action's parameter values (action-parameters.md); keys are the schema's. */
+export type RuleActionParams = Record<string, unknown>;
 
 export interface RuleAction {
   id: string;
@@ -52,6 +60,8 @@ export interface RuleAction {
   delay?: string;
   repeat?: string;
   maxRepeats?: number;
+  /** The values the rule set (`{}` when none). Keys verbatim. */
+  params?: RuleActionParams;
   status: RuleActionStatus;
   createdAt: string;
   updatedAt: string;
@@ -330,6 +340,39 @@ export interface EffectorTargetScheme {
   example?: string;
 }
 
+/**
+ * A parameter schema: the JSON Schema subset an effector plugin declares per capability
+ * (action-parameters.md, "The parameter schema"). Keys verbatim, so `x-ccf-variables` and
+ * `additionalProperties` keep their names.
+ */
+export interface ParamSchema {
+  type?: 'object' | 'string' | 'boolean' | 'integer' | 'array' | (string & {});
+  title?: string;
+  description?: string;
+  default?: unknown;
+  properties?: Record<string, ParamSchema>;
+  additionalProperties?: boolean;
+  enum?: string[];
+  maxLength?: number;
+  /** `template`: rendered by the plugin, with `x-ccf-variables`. */
+  format?: string;
+  minimum?: number;
+  maximum?: number;
+  items?: ParamSchema;
+  'x-ccf-variables'?: { name: string; description?: string }[];
+}
+
+/** What the agent registered for an effector action's parameters. */
+export interface EffectorActionParams {
+  schema?: ParamSchema | null;
+  /** The operator's defaults (agent config `params.defaults`). */
+  defaults?: Record<string, unknown> | null;
+  /** Dotted paths rules can't set, or `*` for all. */
+  locked?: string[] | null;
+  /** Schema defaults merged with the operator's defaults. */
+  effectiveDefaults?: Record<string, unknown> | null;
+}
+
 export interface EffectorAction {
   agent: string;
   agentName: string;
@@ -340,6 +383,13 @@ export interface EffectorAction {
   ruleKinds: RuleKind[];
   targets: { include: string[]; exclude: string[] };
   targetSchemes: EffectorTargetScheme[];
+  /**
+   * The schemes the action accepts: declared by the plugin and named in `targets.include`.
+   * Absent from older APIs (fall back to `targetSchemes`).
+   */
+  acceptedSchemes?: EffectorTargetScheme[];
+  /** The action's parameters; absent or without a schema when it takes none. */
+  params?: EffectorActionParams;
   onClear?: string;
   publishTargets: boolean;
   supportsExceptions: boolean;

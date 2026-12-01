@@ -1,10 +1,14 @@
 import type { EffectorAction, EffectorActionFilter } from '@/types/effectors';
 import { useEffectorRequest } from './request';
+import { EFFECTOR_ACTION_STOP_PATHS } from './stopPaths';
 
 // GET /api/effector-actions: the effector actions agents registered, one per (agent,
 // action). Read-only: they come from the agent's configuration.
 export function useEffectorActions() {
-  const req = useEffectorRequest<EffectorAction[]>('GET');
+  const req = useEffectorRequest<EffectorAction[]>(
+    'GET',
+    EFFECTOR_ACTION_STOP_PATHS,
+  );
 
   async function listEffectorActions(
     filter: EffectorActionFilter = {},

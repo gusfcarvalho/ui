@@ -93,6 +93,157 @@ describe('useRules', () => {
   });
 });
 
+describe('action params keep their keys', () => {
+  // Parameter objects are plugin data: `show_labels` must reach the API as `show_labels`
+  // (not `show-labels`) and come back as `show_labels` (not `showLabels`).
+  const params = {
+    show_labels: false,
+    on: { repeated: { text: 'Still {{.Rule}}' } },
+    mentions: ['here'],
+  };
+
+  it('on rule create, rule reads and the preview', async () => {
+    respondWith(() => ({
+      status: 201,
+      body: {
+        data: {
+          id: 'r1',
+          actions: [{ id: 'a1', 'max-repeats': 2, params }],
+          'created-at': '',
+        },
+      },
+    }));
+    const { createRule, getRule, listRules } = useRules();
+    const rule = await createRule({
+      name: 'n',
+      description: '',
+      trigger: { source: 'evidence', when: 'true' },
+      actions: [
+        {
+          effector: { agent: 'ag', action: 'x' },
+          target: { identity: 'slack-channel:#a' },
+          maxRepeats: 2,
+          params,
+        },
+      ],
+    });
+    expect(sent[0].body).toMatchObject({
+      actions: [{ 'max-repeats': 2, params }],
+    });
+    expect(rule?.actions[0].maxRepeats).toBe(2);
+    expect(rule?.actions[0].params).toEqual(params);
+
+    await getRule('r1');
+    respondWith(() => ({
+      body: { data: [{ id: 'r1', actions: [{ params }] }] },
+    }));
+    const list = await listRules();
+    expect(list[0].actions[0].params).toEqual(params);
+
+    respondWith(() => ({ body: { data: { actions: [] } } }));
+    const { runPreview } = useRulePreview();
+    await runPreview({
+      name: 'n',
+      description: '',
+      trigger: { source: 'evidence', when: 'true' },
+      actions: [
+        {
+          effector: { agent: 'ag', action: 'x' },
+          target: { identity: 'slack-channel:#a' },
+          params,
+        },
+      ],
+    });
+    expect(sent.at(-1)?.body).toMatchObject({ actions: [{ params }] });
+  });
+
+  it('on action create and update; empty params are left out', async () => {
+    respondWith(() => ({
+      body: { data: { id: 'a1', 'updated-at': 't', params } },
+    }));
+    const { createAction, updateAction } = useRuleActions();
+    const saved = await createAction('r1', {
+      effector: { agent: 'ag', action: 'x' },
+      target: { identity: 'slack-channel:#a' },
+      maxRepeats: 1,
+      repeat: '1h',
+      params,
+    });
+    expect(sent[0].body).toEqual({
+      effector: { agent: 'ag', action: 'x' },
+      target: { identity: 'slack-channel:#a' },
+      repeat: '1h',
+      'max-repeats': 1,
+      params,
+    });
+    expect(saved?.params).toEqual(params);
+    expect(saved?.updatedAt).toBe('t');
+    await updateAction('r1', 'a1', {
+      effector: { agent: 'ag', action: 'x' },
+      target: { identity: 'slack-channel:#a' },
+      params: {},
+    });
+    expect(sent[1].body).not.toHaveProperty('params');
+  });
+
+  it('on the effector action listing: schema, defaults and effective defaults', async () => {
+    respondWith(() => ({
+      body: {
+        data: [
+          {
+            name: 'notify-channel',
+            'agent-name': 'platform-notify',
+            'accepted-schemes': [
+              { name: 'slack-channel', 'value-pattern': '.+' },
+            ],
+            params: {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  show_labels: { type: 'boolean', default: true },
+                  title: {
+                    type: 'string',
+                    format: 'template',
+                    'x-ccf-variables': [{ name: '.Rule', description: 'r' }],
+                  },
+                },
+              },
+              defaults: { show_labels: false },
+              locked: ['show_labels'],
+              'effective-defaults': {
+                show_labels: false,
+                on: { repeated: { reply: true } },
+              },
+            },
+          },
+        ],
+      },
+    }));
+    const { listEffectorActions } = useEffectorActions();
+    const [a] = await listEffectorActions();
+    expect(a.agentName).toBe('platform-notify');
+    expect(a.acceptedSchemes?.[0].valuePattern).toBe('.+');
+    expect(Object.keys(a.params!.schema!)).toEqual([
+      'type',
+      'additionalProperties',
+      'properties',
+    ]);
+    expect(Object.keys(a.params!.schema!.properties!)).toEqual([
+      'show_labels',
+      'title',
+    ]);
+    expect(a.params!.schema!.properties!.title['x-ccf-variables']).toHaveLength(
+      1,
+    );
+    expect(a.params!.defaults).toEqual({ show_labels: false });
+    expect(a.params!.effectiveDefaults).toEqual({
+      show_labels: false,
+      on: { repeated: { reply: true } },
+    });
+  });
+});
+
 describe('useRuleActions', () => {
   it('posts one action with exactly one target and kebab keys', async () => {
     respondWith(() => ({ status: 201, body: { data: { id: 'a1' } } }));

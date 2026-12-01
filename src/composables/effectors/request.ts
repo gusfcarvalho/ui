@@ -1,10 +1,15 @@
 import type { Method } from 'axios';
-import { decamelizeKeys, useDataApi } from '@/composables/axios';
+import {
+  decamelizeKeys,
+  decamelizeKeysExcept,
+  useDataApi,
+} from '@/composables/axios';
 import type { DataResponse } from '@/stores/types';
 
 // Shared plumbing for the effector routes (rules, effects, effector actions, an agent's
 // effector side). These routes speak kebab-case JSON wrapped in `{data: …}`:
-//   - requests go through `decamelizeKeys` (it produces kebab-case, which is right here);
+//   - requests go through `decamelizeKeys` (it produces kebab-case, which is right here),
+//     except below the `requestStopPaths` given (an action's `params` are plugin-defined);
 //   - responses are camelCased by the interceptor, except below the `stopPaths` given, so
 //     user-defined keys (labels, subject documents, refs) arrive verbatim.
 //
@@ -19,7 +24,11 @@ export interface EffectorRequestOptions {
 export function useEffectorRequest<T>(
   method: Method,
   stopPaths?: readonly string[],
+  requestStopPaths?: readonly string[],
 ) {
+  const transform = requestStopPaths?.length
+    ? decamelizeKeysExcept(requestStopPaths)
+    : decamelizeKeys;
   const api = useDataApi<T>(
     null,
     {
@@ -42,7 +51,7 @@ export function useEffectorRequest<T>(
       : undefined;
     const result = await api.execute(url, {
       ...(options.data !== undefined
-        ? { data: options.data, transformRequest: [decamelizeKeys] }
+        ? { data: options.data, transformRequest: [transform] }
         : {}),
       ...(params ? { params } : {}),
     });
