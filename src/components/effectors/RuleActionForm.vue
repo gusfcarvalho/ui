@@ -278,6 +278,8 @@
       :params="selected.params"
       :errors="paramServerErrors"
       :disabled="disabled"
+      :rule-kind="ruleKind"
+      :repeat="fields.repeat.value"
     />
   </div>
 </template>
@@ -299,7 +301,7 @@ import {
 import { acceptedSchemes, splitIdentity, type RuleActionDraft } from './drafts';
 import { countSet, hasParams, pruneParams } from './params';
 import { validateActionDraft } from './validate';
-import type { EffectorAction, RuleSource } from '@/types/effectors';
+import type { EffectorAction, RuleKind, RuleSource } from '@/types/effectors';
 
 const model = defineModel<RuleActionDraft>({ required: true });
 
@@ -307,10 +309,17 @@ const props = withDefaults(
   defineProps<{
     effectorActions: EffectorAction[];
     source?: RuleSource;
+    /** The rule's kind: the params form shows only the transitions it can have. */
+    ruleKind?: RuleKind;
     errors?: FieldErrors;
     disabled?: boolean;
   }>(),
-  { source: undefined, errors: () => ({}), disabled: false },
+  {
+    source: undefined,
+    ruleKind: undefined,
+    errors: () => ({}),
+    disabled: false,
+  },
 );
 
 const uid = `rule-action-${useId()}`;

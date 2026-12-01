@@ -139,54 +139,110 @@ const variables = [
   { name: '.Subject.Title', description: "The subject's title" },
 ];
 
-/** Every construct of the schema subset, shaped like the Slack plugin's schema. */
+const template = (title: string, def: string, description?: string) => ({
+  type: 'string',
+  format: 'template',
+  title,
+  default: def,
+  ...(description ? { description } : {}),
+  'x-ccf-variables': variables,
+});
+
+const reply = (description: string, def: string): ParamSchema => ({
+  type: 'object',
+  additionalProperties: false,
+  'x-ccf-order': ['reply', 'text'],
+  // Key order scrambled on purpose: jsonb doesn't keep it, x-ccf-order does.
+  properties: {
+    text: { ...template('Reply text', def), 'x-ccf-depends-on': 'reply' },
+    reply: { type: 'boolean', title: 'Reply', default: true, description },
+  },
+});
+
+/**
+ * Every construct of the schema subset, shaped like the Slack plugin's schema: top-level
+ * appearance fields, and everything done on a transition under `on.<transition>`.
+ */
 export const slackParamsSchema: ParamSchema = {
   type: 'object',
   additionalProperties: false,
+  'x-ccf-order': ['layout', 'show_labels', 'on'],
   properties: {
     on: {
       type: 'object',
-      title: 'Per transition',
-      description: 'What to do on each transition',
+      title: 'What happens in Slack',
+      'x-ccf-order': [
+        'activated',
+        'repeated',
+        'finished',
+        'cleared',
+        'occurred',
+      ],
       properties: {
         cleared: {
           type: 'object',
-          title: 'Cleared',
-          description: 'Subjects leaving, and the effect clearing',
+          title: 'When it clears',
+          description: 'Marks the message resolved and replies in its thread',
+          'x-ccf-order': ['resolve', 'reply', 'text'],
           properties: {
-            resolve: { type: 'boolean', title: 'Resolve', default: true },
             text: {
-              type: 'string',
-              format: 'template',
-              title: 'Reply text',
-              default: 'No longer matching.',
-              'x-ccf-variables': variables,
+              ...template('Reply text', 'No longer matching.'),
+              'x-ccf-depends-on': 'reply',
             },
+            resolve: { type: 'boolean', title: 'Resolve', default: true },
+            reply: { type: 'boolean', title: 'Reply', default: true },
+          },
+        },
+        occurred: {
+          type: 'object',
+          title: 'When an event happens',
+          'x-ccf-order': ['text'],
+          properties: {
+            text: template('Text', '{{.Rule}}: {{.Subject.Title}}'),
           },
         },
         repeated: {
-          type: 'object',
-          title: 'Repeated',
-          description: 'A repeat',
-          properties: {
-            reply: { type: 'boolean', title: 'Reply', default: true },
-            text: {
-              type: 'string',
-              format: 'template',
-              title: 'Reply text',
-              default: 'Reminder {{.RepeatCount}}',
-              'x-ccf-variables': variables,
-            },
-          },
+          ...reply('Reply on a repeat', 'Reminder {{.RepeatCount}}'),
+          title: 'On each reminder',
+          description: 'Replies in the thread of every open message',
         },
         activated: {
           type: 'object',
-          title: 'Activated',
+          title: 'When it fires',
+          description: 'Posts one message per subject that starts matching',
+          'x-ccf-order': ['style', 'title', 'text'],
           properties: {
-            post: { type: 'boolean', title: 'Post', default: true },
+            text: template('Text', '{{.Subject.Title}}'),
+            title: template(
+              'Title',
+              '{{.Rule}}',
+              'The message title (Go text/template)',
+            ),
+            style: {
+              type: 'string',
+              enum: ['neutral', 'good', 'bad', 'warning'],
+              title: 'Style',
+              default: 'neutral',
+            },
           },
         },
+        // No title: the form falls back to the transition's label.
+        finished: reply('Reply on the last repeat', 'Last reminder'),
       },
+    },
+    max_lines: { type: 'integer', minimum: 1, maximum: 20, default: 5 },
+    footer: { type: 'string', title: 'Footer', maxLength: 10 },
+    show_labels: {
+      type: 'boolean',
+      title: 'Show labels',
+      default: true,
+      description: "List the subject's labels",
+    },
+    mentions: {
+      type: 'array',
+      title: 'Mentions',
+      items: { type: 'string', enum: ['here', 'channel', 'owner'] },
+      default: ['owner'],
     },
     layout: {
       type: 'string',
@@ -195,48 +251,25 @@ export const slackParamsSchema: ParamSchema = {
       default: 'detailed',
       description: 'One line per subject, or details',
     },
-    style: {
-      type: 'string',
-      enum: ['neutral', 'good', 'bad', 'warning'],
-      title: 'Style',
-      default: 'neutral',
-    },
-    title: {
-      type: 'string',
-      format: 'template',
-      title: 'Title',
-      default: '{{.Rule}}',
-      description: 'The message title (Go text/template)',
-      'x-ccf-variables': variables,
-    },
-    footer: { type: 'string', title: 'Footer', maxLength: 10 },
-    show_labels: {
-      type: 'boolean',
-      title: 'Show labels',
-      default: true,
-      description: "List the subject's labels",
-    },
-    max_lines: { type: 'integer', minimum: 1, maximum: 20, default: 5 },
-    mentions: {
-      type: 'array',
-      title: 'Mentions',
-      items: { type: 'string', enum: ['here', 'channel', 'owner'] },
-      default: ['owner'],
-    },
   },
 };
 
 const slackEffectiveDefaults = {
-  on: {
-    activated: { post: true },
-    cleared: { resolve: true, text: 'No longer matching.' },
-    repeated: { reply: true, text: 'Reminder {{.RepeatCount}}' },
-  },
-  style: 'neutral',
-  title: '{{.Rule}}',
+  layout: 'detailed',
   show_labels: true,
   max_lines: 5,
   mentions: ['owner'],
+  on: {
+    activated: {
+      style: 'neutral',
+      title: '{{.Rule}}',
+      text: '{{.Subject.Title}}',
+    },
+    repeated: { reply: true, text: 'Reminder {{.RepeatCount}}' },
+    finished: { reply: true, text: 'Last reminder' },
+    cleared: { resolve: true, reply: true, text: 'No longer matching.' },
+    occurred: { text: '{{.Rule}}: {{.Subject.Title}}' },
+  },
 };
 
 const channelScheme: EffectorTargetScheme = {

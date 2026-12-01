@@ -200,12 +200,14 @@ describe('action params keep their keys', () => {
               schema: {
                 type: 'object',
                 additionalProperties: false,
+                'x-ccf-order': ['show_labels', 'title'],
                 properties: {
                   show_labels: { type: 'boolean', default: true },
                   title: {
                     type: 'string',
                     format: 'template',
                     'x-ccf-variables': [{ name: '.Rule', description: 'r' }],
+                    'x-ccf-depends-on': 'show_labels',
                   },
                 },
               },
@@ -227,8 +229,13 @@ describe('action params keep their keys', () => {
     expect(Object.keys(a.params!.schema!)).toEqual([
       'type',
       'additionalProperties',
+      'x-ccf-order',
       'properties',
     ]);
+    expect(a.params!.schema!['x-ccf-order']).toEqual(['show_labels', 'title']);
+    expect(a.params!.schema!.properties!.title['x-ccf-depends-on']).toBe(
+      'show_labels',
+    );
     expect(Object.keys(a.params!.schema!.properties!)).toEqual([
       'show_labels',
       'title',

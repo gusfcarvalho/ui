@@ -10,6 +10,7 @@ import type {
   EffectorActionParams,
   ParamSchema,
   RuleActionParams,
+  RuleKind,
 } from '@/types/effectors';
 
 export type Params = RuleActionParams;
@@ -138,8 +139,12 @@ export function humanize(key: string): string {
 }
 
 // ── The form's layout ─────────────────────────────────────────────────────────────────
+//
+// The rule builder shows the top-level parameters as one panel and each `on.<transition>`
+// object as its own collapsible panel (action-parameters.md, "Per-transition parameters"),
+// showing only the panels that can happen for the rule.
 
-/** The `on.<transition>` convention: one section per transition, in lifecycle order. */
+/** Lifecycle order of the `on.<transition>` convention, for an `on` without `x-ccf-order`. */
 export const TRANSITION_ORDER = [
   'activated',
   'repeated',
@@ -148,12 +153,13 @@ export const TRANSITION_ORDER = [
   'occurred',
 ];
 
+/** Titles for transitions whose schema has none. */
 export const TRANSITION_LABELS: Record<string, string> = {
-  activated: 'When it activates',
-  repeated: 'On each repeat',
-  finished: 'On the last repeat',
+  activated: 'When it fires',
+  repeated: 'On each reminder',
+  finished: 'On the last reminder',
   cleared: 'When it clears',
-  occurred: 'When an event occurs',
+  occurred: 'When an event happens',
 };
 
 export interface ParamField {
@@ -163,74 +169,270 @@ export interface ParamField {
 }
 
 export interface ParamSection {
-  /** '' for the root. */
+  path: string;
+  /** '' for the panel's own fields; a nested object's title otherwise. */
+  title: string;
+  description?: string;
+  /** 0 for the panel's own fields, 1 for its objects, and so on. */
+  depth: number;
+  fields: ParamField[];
+}
+
+export interface ParamPanel {
+  /** '' for the top-level panel, `on.<transition>` for a transition. */
   path: string;
   title: string;
   description?: string;
-  /** 0 for the root, 1 for its objects, and so on. */
-  depth: number;
-  /** One of the `on.<transition>` sections. */
+  /** Set on the `on.<transition>` panels. */
   transition?: string;
-  fields: ParamField[];
+  sections: ParamSection[];
 }
 
 const isObjectSchema = (s: ParamSchema) =>
   s.type === 'object' || (!s.type && !!s.properties);
 
 /**
- * The schema as sections in display order: each object's plain fields, then its nested
- * objects as their own sections. The root `on` object's children are ordered and labelled
- * as transitions.
+ * An object's properties in display order: those `x-ccf-order` lists (else `fallback`),
+ * in that order, then the others by name. JSON objects don't keep key order (the API
+ * stores schemas as jsonb), so the declared order is the only one to trust.
  */
-export function paramSections(
-  schema: ParamSchema | null | undefined,
+export function orderedProperties(
+  s: ParamSchema,
+  fallback: readonly string[] = [],
+): [string, ParamSchema][] {
+  const props = s.properties ?? {};
+  const order = s['x-ccf-order'] ?? fallback;
+  const listed = [...new Set(order)].filter((k) => k in props);
+  const rest = Object.keys(props)
+    .filter((k) => !listed.includes(k))
+    .sort((a, b) => a.localeCompare(b));
+  return [...listed, ...rest].map((k) => [k, props[k]]);
+}
+
+/** An object's fields as sections: its own fields, then each nested object's, depth first. */
+function sectionsOf(
+  s: ParamSchema,
+  path: string,
+  title: string,
+  depth: number,
+  skip?: (key: string) => boolean,
 ): ParamSection[] {
-  const out: ParamSection[] = [];
-  if (!schema) return out;
-  const walk = (
-    s: ParamSchema,
-    path: string,
-    depth: number,
-    title: string,
-    transition?: string,
-  ) => {
-    let entries = Object.entries(s.properties ?? {});
-    if (path === 'on') {
-      const rank = (k: string) => {
-        const i = TRANSITION_ORDER.indexOf(k);
-        return i < 0 ? TRANSITION_ORDER.length : i;
-      };
-      entries = [...entries].sort(
-        ([a], [b]) => rank(a) - rank(b) || a.localeCompare(b),
-      );
-    }
-    out.push({
+  const entries = orderedProperties(
+    s,
+    path === 'on' ? TRANSITION_ORDER : [],
+  ).filter(([k]) => !skip?.(k));
+  const out: ParamSection[] = [
+    {
       path,
       title,
-      description: s.description,
+      description: depth ? s.description : undefined,
       depth,
-      transition,
       fields: entries
         .filter(([, v]) => !isObjectSchema(v))
         .map(([k, v]) => ({ path: joinPath(path, k), key: k, schema: v })),
-    });
-    for (const [k, v] of entries) {
-      if (!isObjectSchema(v)) continue;
-      const childPath = joinPath(path, k);
-      const isTransition = path === 'on';
-      walk(
-        v,
-        childPath,
-        depth + 1,
-        isTransition
-          ? (TRANSITION_LABELS[k] ?? v.title ?? humanize(k))
-          : (v.title ?? humanize(k)),
-        isTransition ? k : undefined,
-      );
-    }
+    },
+  ];
+  for (const [k, v] of entries) {
+    if (!isObjectSchema(v)) continue;
+    out.push(
+      ...sectionsOf(v, joinPath(path, k), v.title ?? humanize(k), depth + 1),
+    );
+  }
+  return out.filter((sec) => sec.fields.length);
+}
+
+/**
+ * The schema as panels: the top-level parameters ("Appearance", or the root's title, when
+ * there are transitions), then one panel per `on.<transition>` object in `x-ccf-order`
+ * (else lifecycle) order. A schema without `on` is one panel.
+ */
+export function paramPanels(
+  schema: ParamSchema | null | undefined,
+): ParamPanel[] {
+  if (!schema) return [];
+  const on = schema.properties?.on;
+  const hasOn = !!on && isObjectSchema(on);
+  const panels: ParamPanel[] = [];
+  const root: ParamPanel = {
+    path: '',
+    title: schema.title ?? (hasOn ? 'Appearance' : ''),
+    description: schema.description,
+    sections: sectionsOf(schema, '', '', 0, (k) => hasOn && k === 'on'),
   };
-  walk(schema, '', 0, '');
-  return out;
+  if (hasOn) {
+    // Fields directly under `on` (not a transition) stay with the top-level ones.
+    const loose = orderedProperties(on, TRANSITION_ORDER).filter(
+      ([, v]) => !isObjectSchema(v),
+    );
+    if (loose.length) {
+      root.sections.push({
+        path: 'on',
+        title: on.title ?? humanize('on'),
+        description: on.description,
+        depth: 1,
+        fields: loose.map(([k, v]) => ({
+          path: joinPath('on', k),
+          key: k,
+          schema: v,
+        })),
+      });
+    }
+  }
+  if (root.sections.length) panels.push(root);
+  if (!hasOn) return panels;
+  for (const [k, v] of orderedProperties(on, TRANSITION_ORDER)) {
+    if (!isObjectSchema(v)) continue;
+    const path = joinPath('on', k);
+    panels.push({
+      path,
+      title: v.title ?? TRANSITION_LABELS[k] ?? humanize(k),
+      description: v.description,
+      transition: k,
+      sections: sectionsOf(v, path, '', 0),
+    });
+  }
+  return panels;
+}
+
+export const panelFields = (panel: ParamPanel): ParamField[] =>
+  panel.sections.flatMap((s) => s.fields);
+
+/** The path of `name` next to `path` (`on.repeated.text`, `reply` → `on.repeated.reply`). */
+function siblingPath(path: string, name: string): string {
+  const i = path.lastIndexOf('.');
+  return i < 0 ? name : `${path.slice(0, i)}.${name}`;
+}
+
+/** A field's value as the action would use it: the rule's, else the effective default. */
+export function effectiveValue(
+  actionParams: EffectorActionParams | null | undefined,
+  params: Params | null | undefined,
+  path: string,
+): unknown {
+  const v = getPath(params, path);
+  return v !== undefined ? v : defaultFor(actionParams, path);
+}
+
+/**
+ * `x-ccf-depends-on`: the field shows only while its sibling toggle is on (the rule's
+ * value, else the default). Its value is kept either way.
+ */
+export function isFieldShown(
+  actionParams: EffectorActionParams | null | undefined,
+  params: Params | null | undefined,
+  field: ParamField,
+): boolean {
+  const dep = field.schema['x-ccf-depends-on'];
+  if (!dep) return true;
+  return Boolean(
+    effectiveValue(actionParams, params, siblingPath(field.path, dep)),
+  );
+}
+
+/** Whether a panel's transition can happen for the rule action. */
+export type PanelUse =
+  /** It can happen. */
+  | 'active'
+  /** A repeat transition, and the action has no `repeat`. */
+  | 'needs-repeat'
+  /** Never, for this kind of rule. */
+  | 'unused';
+
+export interface PanelContext {
+  /** The rule's kind; undefined when unknown (every panel applies). */
+  ruleKind?: RuleKind;
+  /** The action's `repeat`; undefined when unknown (repeats may happen). */
+  repeat?: string | null;
+}
+
+const STATE_TRANSITIONS = ['activated', 'repeated', 'finished', 'cleared'];
+const EVENT_TRANSITIONS = ['occurred'];
+const REPEAT_TRANSITIONS = ['repeated', 'finished'];
+
+export function panelUse(panel: ParamPanel, ctx: PanelContext): PanelUse {
+  const t = panel.transition;
+  if (!t) return 'active';
+  if (ctx.ruleKind === 'state' && EVENT_TRANSITIONS.includes(t)) {
+    return 'unused';
+  }
+  if (ctx.ruleKind === 'event' && STATE_TRANSITIONS.includes(t)) {
+    return 'unused';
+  }
+  if (
+    REPEAT_TRANSITIONS.includes(t) &&
+    ctx.repeat !== undefined &&
+    !ctx.repeat?.trim()
+  ) {
+    return 'needs-repeat';
+  }
+  return 'active';
+}
+
+/** Why a panel that can't happen is greyed out. */
+export function panelNote(use: PanelUse, ctx: PanelContext): string {
+  switch (use) {
+    case 'needs-repeat':
+      return 'Set Repeat to use this';
+    case 'unused':
+      return ctx.ruleKind === 'event'
+        ? 'Not used by event rules'
+        : 'Not used by state rules';
+    default:
+      return '';
+  }
+}
+
+/** The values the rule sets in a panel. */
+export function panelSetCount(
+  panel: ParamPanel,
+  params: Params | null | undefined,
+): number {
+  return panelFields(panel).filter((f) => getPath(params, f.path) !== undefined)
+    .length;
+}
+
+/**
+ * A one-line summary of what the rule sets in a panel, for its header: "Reply: off ·
+ * custom text"; "Defaults" when it sets nothing.
+ */
+export function panelSummary(
+  panel: ParamPanel,
+  actionParams: EffectorActionParams | null | undefined,
+  params: Params | null | undefined,
+): string {
+  const fields = panelFields(panel);
+  if (
+    fields.length &&
+    fields.every((f) => isLocked(actionParams?.locked, f.path))
+  ) {
+    return 'Locked by the operator';
+  }
+  const parts: string[] = [];
+  for (const f of fields) {
+    const v = getPath(params, f.path);
+    if (v === undefined) continue;
+    const label = f.schema.title || humanize(f.key);
+    switch (f.schema.type) {
+      case 'boolean':
+        parts.push(`${label}: ${v ? 'on' : 'off'}`);
+        break;
+      case 'string':
+        parts.push(
+          f.schema.enum?.length
+            ? `${label}: ${formatParamValue(v)}`
+            : `custom ${humanize(f.key).toLowerCase()}`,
+        );
+        break;
+      case 'array':
+        parts.push(
+          `${label}: ${Array.isArray(v) && v.length ? v.join(', ') : 'none'}`,
+        );
+        break;
+      default:
+        parts.push(`${label}: ${formatParamValue(v)}`);
+    }
+  }
+  return parts.length ? parts.join(' · ') : 'Defaults';
 }
 
 // ── Client-side checks (the API checks again on save) ────────────────────────────────

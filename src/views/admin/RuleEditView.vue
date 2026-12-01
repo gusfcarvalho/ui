@@ -107,6 +107,7 @@
     :action="editingIndex === undefined ? undefined : actions[editingIndex]"
     :effector-actions="effectorActions"
     :source="selectedSource"
+    :rule-kind="ruleKind"
     :errors="actionErrors"
     :message="actionMessage"
     :saving="actionSaving"
@@ -155,6 +156,7 @@ import type {
   Rule,
   RuleAction,
   RuleError,
+  RuleKind,
 } from '@/types/effectors';
 
 const route = useRoute();
@@ -182,6 +184,8 @@ const saving = ref(false);
 const loadFailed = ref(false);
 
 const selectedSource = computed(() => sourceByName(form.value.source));
+// The editor writes state rules (`when`) only, in phase 1.
+const ruleKind: RuleKind = 'state';
 
 const cancelRoute = computed(() =>
   ruleId.value
@@ -225,7 +229,7 @@ function onPreviewErrors(errors: FieldErrors) {
 
 onMounted(async () => {
   try {
-    effectorActions.value = await listEffectorActions({ kind: 'state' });
+    effectorActions.value = await listEffectorActions({ kind: ruleKind });
   } catch {
     effectorActions.value = [];
   }

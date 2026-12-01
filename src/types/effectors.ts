@@ -360,6 +360,10 @@ export interface ParamSchema {
   maximum?: number;
   items?: ParamSchema;
   'x-ccf-variables'?: { name: string; description?: string }[];
+  /** On an object: its properties in display order (others follow, by name). */
+  'x-ccf-order'?: string[];
+  /** On a field: a sibling boolean; the form shows the field only while it is on. */
+  'x-ccf-depends-on'?: string;
 }
 
 /** What the agent registered for an effector action's parameters. */
